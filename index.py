@@ -1,83 +1,98 @@
 import os
 import streamlit as st
-from app.loaders import load_and_chunk_pdf
+from dotenv import load_dotenv
+
+from app.loaders import load_and_chunk_files
 from app.vectorstore import store_chunks, get_vectorstore, get_bm25_retriever
 from app.chain import build_llm_chain, retrieve_hybrid_docs, rerank_documents
-from app.pdf_handler import upload_pdfs
+from app.pdf_handler import upload_pdfs, save_uploaded_files, list_uploaded_files, delete_uploaded_file
 
-# Set Streamlit page configuration
+# Load environment variables
+load_dotenv()
+
 st.set_page_config(page_title="📄 Chat with PDF", layout="wide")
-st.title("DocsAI: Chat with your PDF")
+st.title("AI PDF RAG Agent: Chat with your PDFs")
 
 UPLOAD_DIR = "uploaded_files"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-# STEP 1: Upload PDF
-pdf_file, submitted = upload_pdfs()
+# STEP 1: Sidebar upload + config
+uploaded_files, submitted, _, chunk_size, overlap = upload_pdfs()
 
-# STEP 2: Load + Index PDF if user submitted
-if pdf_file and submitted:
-    file_path = os.path.join(UPLOAD_DIR, pdf_file.name)
-    with open(file_path, "wb") as f:
-        f.write(pdf_file.read())
+vectorstore = None
+all_chunks = []
 
-    st.sidebar.success(f"Uploaded: {pdf_file.name}")
+# STEP 2: Preview chunks for uploaded PDFs (optional)
+if uploaded_files and not submitted:
+    st.sidebar.subheader("📑 Chunk Preview (First 5 Chunks of Each PDF)")
+    import tempfile
+    preview_file_paths = []
+    for file in uploaded_files:
+        tmp_path = os.path.join(tempfile.gettempdir(), file.name)
+        with open(tmp_path, "wb") as f:
+            f.write(file.read())
+        preview_file_paths.append(tmp_path)
 
-    # Load, split, and embed PDF into chunks
-    with st.spinner("🔍 Indexing PDF..."):
-        chunks = load_and_chunk_pdf(file_path)
-        st.success("✅ PDF indexed successfully!")
+    preview_chunks = load_and_chunk_files(
+        preview_file_paths, chunk_size=chunk_size, chunk_overlap=overlap
+    )
+    for i, doc in enumerate(preview_chunks[:5]):
+        st.sidebar.markdown(f"**Chunk {i+1}**: {doc.page_content[:200]}...")
 
-        # Show first few chunks to user for transparency
-        # for chunk in chunks[:5]:
-        #     st.write(chunk.page_content[:200] + "...")
+# STEP 3: Load + Index PDFs
+if uploaded_files and submitted:
+    file_paths = save_uploaded_files(uploaded_files)
+    st.sidebar.success(f"Uploaded {len(file_paths)} file(s)")
 
-        # Store in vectorstore
-        vectorstore = store_chunks(chunks)
-        bm25 = get_bm25_retriever(chunks)
-else:
-    try:
-        # Fallback to existing vectorstore on app restart
-        chunks = []
-        vectorstore = get_vectorstore()
-        # bm25 = get_bm25_retriever(chunks)
-    except:
-        st.warning("⚠️ Please upload a PDF first.")
-        st.stop()
+    with st.spinner("🔍 Indexing PDFs with FAISS..."):
+        all_chunks = load_and_chunk_files(
+            file_paths,
+            chunk_size=chunk_size,
+            chunk_overlap=overlap
+        )
+        st.success(f"✅ Indexed {len(all_chunks)} chunks from uploaded PDFs!")
 
-# STEP 3: User asks a question
-st.header("💬 Ask a question")
-query = st.text_input("Enter your question")
+        # Store chunks in FAISS
+        vectorstore = store_chunks(all_chunks)
+        bm25 = get_bm25_retriever(all_chunks)
 
-if query:
-    # STEP 4: Retrieve documents (Hybrid search)
-    retrieved_docs = retrieve_hybrid_docs(query, vectorstore)
+# STEP 3b: Clear vectorstore
+if st.sidebar.button("🧹 Clear Vectorstore"):
+    if vectorstore:
+        vectorstore.delete_all()
+        all_chunks = []
+        st.sidebar.success("Vectorstore cleared!")
+        st.experimental_rerun()
 
-    # STEP 5: Apply reranker
-    reranked_docs = rerank_documents(query, retrieved_docs)
-    
+# STEP 3c: Manage uploaded PDFs
+st.sidebar.subheader("📄 Manage Uploaded PDFs")
+existing_files = list_uploaded_files()
+for f in existing_files:
+    col1, col2 = st.sidebar.columns([4, 1])
+    col1.markdown(f"- {f}")
+    if col2.button("🗑️ Delete", key=f):
+        delete_uploaded_file(f)
+        st.experimental_rerun()
 
-    # STEP 6: Build the chain
-    chain = build_llm_chain()
+# STEP 4: Question input
+if vectorstore:
+    st.header("💬 Ask a question")
+    query = st.text_input("Enter your question", key="user_question")
 
-    # Stream response into Streamlit
-    st.subheader("🤖 Answer:")
-    response_container = st.empty()
-    full_response = ""
+    if query:
+        retrieved_docs = retrieve_hybrid_docs(query, vectorstore)
+        reranked_docs = rerank_documents(query, retrieved_docs)
+        chain = build_llm_chain()
 
-    # Pass both query and reranked docs into the chain
-    # for chunk in chain.invoke({"question": query, "docs": reranked_docs}):
-    #     full_response += chunk
-    response_container.markdown(chain.invoke({"question": query, "docs": reranked_docs}))
+        st.subheader("🤖 Answer:")
+        response_container = st.empty()
+        response = chain.invoke({"question": query, "docs": reranked_docs})
+        response_container.markdown(response)
 
-    # STEP 7: Show retrieved chunks in the sidebar
-    st.sidebar.subheader("🔍 Retrieved Chunks")
-
-    if reranked_docs:
-        for i, doc in enumerate(reranked_docs):
-            st.sidebar.markdown(f"**Chunk {i+1}**")
-            st.sidebar.caption(doc.page_content[:400])
-    else:
-        st.sidebar.info("No chunks retrieved yet.")
-
-    
+        st.sidebar.subheader("🔍 Retrieved Chunks")
+        if reranked_docs:
+            for i, doc in enumerate(reranked_docs):
+                st.sidebar.markdown(f"**Chunk {i+1}**")
+                st.sidebar.caption(doc.page_content[:400])
+        else:
+            st.sidebar.info("No chunks retrieved yet.")
