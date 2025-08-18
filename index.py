@@ -17,7 +17,8 @@ UPLOAD_DIR = "uploaded_files"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 # STEP 1: Sidebar upload + config
-uploaded_files, submitted, _, chunk_size, overlap = upload_pdfs()
+uploaded_files, submitted = upload_pdfs()
+
 
 vectorstore = None
 all_chunks = []

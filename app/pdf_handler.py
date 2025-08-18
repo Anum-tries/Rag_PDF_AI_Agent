@@ -6,7 +6,6 @@ UPLOAD_DIR = "uploaded_files"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 def upload_pdfs():
-    """Upload PDFs via Streamlit sidebar."""
     with st.sidebar:
         st.header("📁 Upload RAG PDFs")
         uploaded_files = st.file_uploader(
@@ -15,7 +14,17 @@ def upload_pdfs():
             accept_multiple_files=True
         )
         submit = st.button("📥 Submit to DB")
-    return uploaded_files, submit
+
+        # Database options
+        vectorstore_backend = st.radio(
+            "Select Vectorstore Backend",
+            ["Chroma", "FAISS"],
+            index=0
+        )
+        chunk_size = st.slider("Chunk Size", 200, 1500, 500, step=50)
+        overlap = st.slider("Chunk Overlap", 0, 500, 50, step=10)
+
+    return uploaded_files, submit, vectorstore_backend, chunk_size, overlap
 
 def save_uploaded_files(uploaded_files):
     """Save uploaded PDFs to persistent folder and return their paths."""
