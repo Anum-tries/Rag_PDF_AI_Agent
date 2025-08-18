@@ -7,7 +7,7 @@ from app.pdf_handler import upload_pdfs
 
 # Set Streamlit page configuration
 st.set_page_config(page_title="📄 Chat with PDF", layout="wide")
-st.title("DocsAI: Chat with your PDF")
+st.title("AI PDF Rag Agent: Chat with your PDF")
 
 UPLOAD_DIR = "uploaded_files"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
